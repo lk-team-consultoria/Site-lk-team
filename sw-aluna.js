@@ -2,14 +2,18 @@
 // Guarda a página e os arquivos dela para abrir mesmo com internet ruim na academia.
 // Estratégia: tenta a rede primeiro (sempre a versão mais nova); sem rede, usa a cópia guardada.
 // Só cuida dos arquivos do próprio site — os pedidos ao Supabase passam direto.
-const CACHE = 'lk-aluna-v3';
+const CACHE = 'lk-aluna-v4';
 const ARQUIVOS = [
   'area-aluna.html',
-  'aluna.webmanifest',
-  'icon-192.png',
-  'icon-512.png',
-  'icon-maskable-512.png',
-  'apple-touch-icon.png',
+  'assets/css/style.css',
+  'assets/css/planilha.css',
+  'assets/js/lk-config.js',
+  'assets/js/lk-dados.js',
+  'assets/js/planilha-xlsx.js',
+  'assets/js/planilha-view.js',
+  'assets/img/logo/lk-simbolo.svg',
+  'assets/img/app/icon-192.png',
+  'assets/fonts/AuthenticSignature.otf',
 ];
 
 self.addEventListener('install', (e) => {

@@ -898,6 +898,15 @@ body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
 .ev-graf span { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--txt-3); }
 .ev-graf svg { width: 100%; height: 44px; margin-top: 8px; }
 .ev-enviar { display: grid; gap: 10px; }
+.ev-comp-sel { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: end; margin: 10px 0; }
+.ev-comp-sel label { font-size: 12px; color: var(--txt-3); display: grid; gap: 4px; }
+.ev-comp-sel select { width: 100%; padding: 10px; border-radius: 10px; background: rgba(255,255,255,.06); color: var(--txt); border: 1px solid var(--line); font: inherit; }
+.ev-comp-par { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.ev-comp-par figure { margin: 0; }
+.ev-comp-par img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 12px; display: block; }
+.ev-comp-par figcaption { font-size: 12px; color: var(--txt-3); text-align: center; margin-top: 4px; }
+.ev-delta { font-size: 13px; color: var(--txt-2); margin-top: 8px; line-height: 1.6; }
+
 .al-instalar { font-size: 12.5px; color: var(--txt-3); text-align: center; margin-top: 10px; }
 </style>
 </head>
@@ -2251,6 +2260,31 @@ window.LK_CONFIG = {
       ${vals.length > 1 ? `<small style="color:${delta <= 0 ? '#6fdc9a' : '#ffb36b'}">${delta > 0 ? '+' : ''}${fmtNum(Math.round(delta * 10) / 10)} ${unidade} desde o início</small>` : ''}
       <svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="#ff4fa3" stroke-width="2.5" stroke-linejoin="round"/></svg></div>`;
   }
+
+  // ---------- comparação de avaliações ----------
+  const MEDIDAS_EV = [['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']];
+  const ordenarAv = (lista) => lista.slice().sort((x, y) => String(x.data).localeCompare(String(y.data)));
+  const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+  function deltasMedidas(ant, atual) {
+    return MEDIDAS_EV.filter(([c]) => ant[c] != null && atual[c] != null).map(([c, r, u]) => {
+      const d = Math.round((Number(atual[c]) - Number(ant[c])) * 10) / 10;
+      return `${r}: ${fmtNum(ant[c])} → ${fmtNum(atual[c])} ${u} (${d > 0 ? '+' : ''}${fmtNum(d)})`;
+    });
+  }
+  function htmlComparacao(ant, atual) {
+    if (!ant || !atual) return '';
+    const dias = diasEntre(ant.data, atual.data);
+    const deltas = deltasMedidas(ant, atual);
+    const fa = ant.fotos || [], fb = atual.fotos || [];
+    const pares = [];
+    for (let i = 0; i < Math.max(fa.length, fb.length); i++) {
+      pares.push(`<div class="ev-comp-par">
+        <figure>${fa[i] ? `<img src="${fa[i].foto}" alt="Foto anterior">` : ''}<figcaption>${DT.dataBR(ant.data)}${fa[i] && fa[i].legenda ? ' · ' + esc(fa[i].legenda) : ''}</figcaption></figure>
+        <figure>${fb[i] ? `<img src="${fb[i].foto}" alt="Foto atual">` : ''}<figcaption>${DT.dataBR(atual.data)}${fb[i] && fb[i].legenda ? ' · ' + esc(fb[i].legenda) : ''}</figcaption></figure>
+      </div>`);
+    }
+    return `<p class="ev-delta"><b>${DT.dataBR(ant.data)} → ${DT.dataBR(atual.data)}</b> · ${dias} dia${dias === 1 ? '' : 's'} entre as avaliações${deltas.length ? '<br>' + deltas.join(' · ') : ''}</p>${pares.join('')}`;
+  }
   async function carregarEvolucao(token, previaMode) {
     const alvo = document.getElementById('evolucao');
     alvo.dataset.carregou = '1';
@@ -2259,21 +2293,35 @@ window.LK_CONFIG = {
     let avaliacoes = [];
     try { avaliacoes = (await D.alunaEvolucao(token)).avaliacoes || []; }
     catch (e) { alvo.innerHTML = '<section class="al-status"><div class="ico">📈</div><h2>Quase lá</h2><p>A aba de evolução está sendo ativada. Tenta de novo mais tarde.</p></section>'; delete alvo.dataset.carregou; return; }
+    avaliacoes = ordenarAv(avaliacoes);
     const graficos = [graficoMedida(avaliacoes, 'peso', 'Peso', 'kg'), graficoMedida(avaliacoes, 'cintura', 'Cintura', 'cm'), graficoMedida(avaliacoes, 'quadril', 'Quadril', 'cm'), graficoMedida(avaliacoes, 'coxa', 'Coxa', 'cm')].join('');
+    const opcoesAv = (sel) => avaliacoes.map((a, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${DT.dataBR(a.data)}</option>`).join('');
+    const blocoComp = avaliacoes.length >= 2 ? `<article class="ev-card"><h3>Comparar avaliações</h3>
+        <div class="ev-comp-sel">
+          <label>De<select id="compDe">${opcoesAv(avaliacoes.length - 2)}</select></label><span>→</span>
+          <label>Para<select id="compPara">${opcoesAv(avaliacoes.length - 1)}</select></label>
+        </div><div id="compResultado">${htmlComparacao(avaliacoes[avaliacoes.length - 2], avaliacoes[avaliacoes.length - 1])}</div></article>` : '';
     alvo.innerHTML = `
       ${graficos ? `<div class="ev-graficos">${graficos}</div>` : ''}
-      ${avaliacoes.length ? avaliacoes.slice().reverse().map((a) => `<article class="ev-card">
+      ${blocoComp}
+      ${avaliacoes.length ? avaliacoes.slice().reverse().map((a) => { const idx = avaliacoes.indexOf(a); const ant = idx > 0 ? avaliacoes[idx - 1] : null; return `<article class="ev-card">
         <h3>Avaliação de ${DT.dataBR(a.data)}</h3>
         ${a.comentario ? `<p class="ev-comentario">${esc(a.comentario)}</p>` : ''}
-        <div class="ev-medidas">${[['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']].filter(([c]) => a[c] != null).map(([c, r, u]) => `<span class="al-chip">${r}: ${fmtNum(a[c])} ${u}</span>`).join('')}</div>
+        <div class="ev-medidas">${MEDIDAS_EV.filter(([c]) => a[c] != null).map(([c, r, u]) => `<span class="al-chip">${r}: ${fmtNum(a[c])} ${u}</span>`).join('')}</div>
+        ${ant ? `<p class="ev-delta">Comparado com ${DT.dataBR(ant.data)} (${diasEntre(ant.data, a.data)} dias antes)${deltasMedidas(ant, a).length ? ': ' + deltasMedidas(ant, a).join(' · ') : ''}</p>` : ''}
         ${a.fotos && a.fotos.length ? `<div class="ev-fotos">${a.fotos.map((f) => `<figure><img src="${f.foto}" alt="${esc(f.legenda || 'Foto de evolução')}"><figcaption>${esc(f.legenda || '')}</figcaption></figure>`).join('')}</div>` : ''}
-      </article>`).join('') : '<section class="al-status"><div class="ico">📸</div><h2>Tua evolução começa aqui</h2><p>Quando a Leticia registrar tua primeira avaliação, as fotos e medidas aparecem nesta aba.</p></section>'}
+      </article>`; }).join('') : '<section class="al-status"><div class="ico">📸</div><h2>Tua evolução começa aqui</h2><p>Quando a Leticia registrar tua primeira avaliação, as fotos e medidas aparecem nesta aba.</p></section>'}
       <article class="ev-card ev-enviar">
         <h3>Enviar foto para avaliação</h3>
         <p class="ev-comentario">Manda uma foto atual para a Leticia avaliar. Ela recebe, comenta e a foto entra na tua evolução.</p>
         <label class="btn btn-white" style="text-align:center;cursor:pointer">📸 Escolher foto<input type="file" id="fotoEvolucao" accept="image/*" hidden></label>
         <p class="al-erro" id="evMsg"></p>
       </article>`;
+    if (avaliacoes.length >= 2) {
+      const atualizarComp = () => { document.getElementById('compResultado').innerHTML = htmlComparacao(avaliacoes[Number(document.getElementById('compDe').value)], avaliacoes[Number(document.getElementById('compPara').value)]); };
+      document.getElementById('compDe').addEventListener('change', atualizarComp);
+      document.getElementById('compPara').addEventListener('change', atualizarComp);
+    }
     document.getElementById('fotoEvolucao').addEventListener('change', async (e) => {
       const arq = e.target.files[0]; if (!arq) return;
       const msg = document.getElementById('evMsg'); msg.textContent = 'Enviando…';

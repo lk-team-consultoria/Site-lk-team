@@ -923,6 +923,13 @@ body { overflow-x: auto; }
 .adm-ev-fotos img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; display: block; }
 .adm-ev-item { padding: 14px; border-radius: 12px; background: rgba(255,255,255,.025); border: 1px solid var(--line); margin-bottom: 10px; font-size: 13.5px; }
 .adm-ev-item .acoes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.adm-comp-sel { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: end; margin: 10px 0; max-width: 520px; }
+.adm-comp-sel label { font-size: 12px; color: var(--txt-3); display: grid; gap: 4px; }
+.adm-comp-par { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; max-width: 520px; }
+.adm-comp-par figure { margin: 0; }
+.adm-comp-par img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; display: block; }
+.adm-comp-par figcaption { font-size: 12px; color: var(--txt-3); text-align: center; margin-top: 4px; }
+
 @media (max-width: 760px) { .adm-abas { display: flex; overflow-x: auto; } .adm-abas button { white-space: nowrap; } }
 .com-video { color: #6fdc9a; }
 
@@ -2549,12 +2556,43 @@ window.LK_CONFIG = {
 
   // ---------------- evolução e cargas ----------------
   const fmtNum = (v) => v == null ? '' : String(v).replace('.', ',');
+
+  const MEDIDAS_EV = [['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']];
+  const ordenarAv = (lista) => lista.slice().sort((x, y) => String(x.data).localeCompare(String(y.data)));
+  const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+  function deltasMedidas(ant, atual) {
+    return MEDIDAS_EV.filter(([c]) => ant[c] != null && atual[c] != null).map(([c, r, u]) => {
+      const d = Math.round((Number(atual[c]) - Number(ant[c])) * 10) / 10;
+      return `${r}: ${fmtNum(ant[c])} → ${fmtNum(atual[c])} ${u} (${d > 0 ? '+' : ''}${fmtNum(d)})`;
+    });
+  }
+  function htmlComparacaoAdm(ant, atual) {
+    if (!ant || !atual) return '';
+    const dias = diasEntre(ant.data, atual.data);
+    const deltas = deltasMedidas(ant, atual);
+    const fa = ant.fotos || [], fb = atual.fotos || [];
+    const pares = [];
+    for (let i = 0; i < Math.max(fa.length, fb.length); i++) {
+      pares.push(`<div class="adm-comp-par">
+        <figure>${fa[i] ? `<img src="${fa[i].foto}" alt="Foto anterior">` : ''}<figcaption>${DT.dataBR(ant.data)}</figcaption></figure>
+        <figure>${fb[i] ? `<img src="${fb[i].foto}" alt="Foto atual">` : ''}<figcaption>${DT.dataBR(atual.data)}</figcaption></figure>
+      </div>`);
+    }
+    return `<p class="adm-dica"><b>${DT.dataBR(ant.data)} → ${DT.dataBR(atual.data)}</b> · ${dias} dia${dias === 1 ? '' : 's'} entre as avaliações${deltas.length ? '<br>' + deltas.join(' · ') : ''}</p>${pares.join('')}`;
+  }
   async function carregarEvolucaoAdm(aluna) {
     const alvo = $('evolucaoAdm'); if (!alvo) return;
     let lista;
     try { lista = await D.listarEvolucao(aluna.id); }
     catch (err) { alvo.innerHTML = `<div class="adm-erro">Não consegui carregar a evolução. Se a migração do banco ainda não foi rodada, rode o arquivo supabase-migracao-evolucao-cargas.sql no SQL Editor. (${esc(erroMsg(err))})</div>`; return; }
+    lista = ordenarAv(lista);
     const hoje = DT.hoje();
+    const opcoesAv = (sel) => lista.map((a, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${DT.dataBR(a.data)}${a.visivel ? '' : ' (pendente)'}</option>`).join('');
+    const blocoComp = lista.length >= 2 ? `<div class="adm-ev-item"><b>Comparar avaliações</b>
+        <div class="adm-comp-sel">
+          <label>De<select class="adm-input" id="compDeAdm">${opcoesAv(lista.length - 2)}</select></label><span>→</span>
+          <label>Para<select class="adm-input" id="compParaAdm">${opcoesAv(lista.length - 1)}</select></label>
+        </div><div id="compResultadoAdm">${htmlComparacaoAdm(lista[lista.length - 2], lista[lista.length - 1])}</div></div>` : '';
     alvo.innerHTML = `
       <form id="fAvaliacao" autocomplete="off">
         <input type="hidden" id="avId">
@@ -2570,18 +2608,25 @@ window.LK_CONFIG = {
         </div>
         <div class="adm-rodape-dlg"><span class="adm-dica" id="avDica"></span><button type="submit" class="adm-link rosa" id="avSalvar">Salvar avaliação</button></div>
       </form>
+      <div style="margin-top:16px">${blocoComp}</div>
       <div id="avLista" style="margin-top:16px">
-      ${lista.length ? lista.slice().reverse().map((a) => `<div class="adm-ev-item" data-av="${a.id}">
+      ${lista.length ? lista.slice().reverse().map((a) => { const idx = lista.indexOf(a); const ant = idx > 0 ? lista[idx - 1] : null; return `<div class="adm-ev-item" data-av="${a.id}">
         <b>${DT.dataBR(a.data)}</b> ${a.visivel ? '<span class="adm-tag st-ativa"><i></i>Visível para a aluna</span>' : '<span class="adm-tag st-vencendo"><i></i>Pendente (enviada pela aluna)</span>'}
         ${a.comentario ? `<p style="margin:8px 0;color:var(--txt-2);white-space:pre-wrap">${esc(a.comentario)}</p>` : ''}
-        <div class="adm-dica">${[['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']].filter(([c]) => a[c] != null).map(([c, r, u]) => `${r}: ${fmtNum(a[c])} ${u}`).join(' · ')}</div>
+        <div class="adm-dica">${MEDIDAS_EV.filter(([c]) => a[c] != null).map(([c, r, u]) => `${r}: ${fmtNum(a[c])} ${u}`).join(' · ')}</div>
+        ${ant ? `<div class="adm-dica" style="margin-top:6px">Comparado com ${DT.dataBR(ant.data)} (${diasEntre(ant.data, a.data)} dias antes)${deltasMedidas(ant, a).length ? ': ' + deltasMedidas(ant, a).join(' · ') : ''}</div>` : ''}
         ${a.fotos && a.fotos.length ? `<div class="adm-ev-fotos">${a.fotos.map((f) => `<img src="${f.foto}" alt="${esc(f.legenda || 'Foto de evolução')}">`).join('')}</div>` : ''}
         <div class="acoes">
           <button type="button" class="adm-link" data-ev-editar="${a.id}">Editar / comentar</button>
           ${a.visivel ? '' : `<button type="button" class="adm-link rosa" data-ev-publicar="${a.id}">Publicar para a aluna</button>`}
           <button type="button" class="adm-link perigo" data-ev-excluir="${a.id}">Excluir</button>
-        </div></div>`).join('') : '<p class="adm-dica">Nenhuma avaliação ainda.</p>'}
+        </div></div>`; }).join('') : '<p class="adm-dica">Nenhuma avaliação ainda.</p>'}
       </div>`;
+    if (lista.length >= 2) {
+      const atualizarComp = () => { $('compResultadoAdm').innerHTML = htmlComparacaoAdm(lista[Number($('compDeAdm').value)], lista[Number($('compParaAdm').value)]); };
+      $('compDeAdm').addEventListener('change', atualizarComp);
+      $('compParaAdm').addEventListener('change', atualizarComp);
+    }
     $('fAvaliacao').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = $('avSalvar'); btn.disabled = true; btn.textContent = 'Salvando…';
