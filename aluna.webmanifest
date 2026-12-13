@@ -1,0 +1,30 @@
+{
+  "name": "LK Team · Meu treino",
+  "short_name": "LK Treino",
+  "description": "Planilha de treino da consultoria LK Team",
+  "lang": "pt-BR",
+  "start_url": "area-aluna.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c0611",
+  "theme_color": "#0c0611",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
