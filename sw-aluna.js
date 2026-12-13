@@ -2,7 +2,7 @@
 // Guarda a página e os arquivos dela para abrir mesmo com internet ruim na academia.
 // Estratégia: tenta a rede primeiro (sempre a versão mais nova); sem rede, usa a cópia guardada.
 // Só cuida dos arquivos do próprio site — os pedidos ao Supabase passam direto.
-const CACHE = 'lk-aluna-v2';
+const CACHE = 'lk-aluna-v3';
 const ARQUIVOS = [
   'area-aluna.html',
   'aluna.webmanifest',

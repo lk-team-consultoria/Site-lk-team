@@ -576,8 +576,6 @@ h1 em, h2 em, .big-quote em {
 /* listas de "Para quem é" e "Dúvidas": mesma margem esquerda das outras seções, largura de leitura confortável */
 .checklist, .honest, .faq { max-width: 860px; }
 
-</style>
-<style>
 /* planilha.css (inline) */
 /* LK Team · planilha de treino (área da aluna + prévia no painel) */
 
@@ -793,6 +791,15 @@ a.pl-musica-item:hover, a.pl-musica-item:active { border-color: var(--rosa); bac
   .pl-serie b { font-size: 15px; }
 }
 
+/* registro de cargas */
+.pl-serie-wrap { display: grid; gap: 6px; }
+.pl-serie-wrap .pl-serie { width: 100%; height: 100%; }
+.pl-carga { display: grid; gap: 3px; font-size: 11px; color: var(--txt-3); }
+.pl-carga-in { width: 100%; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(255,255,255,.04); color: var(--txt); font: 600 15px var(--sans); }
+.pl-carga-in:focus { outline: none; border-color: var(--rosa); }
+.pl-carga-in.salvo { border-color: #6fdc9a; }
+.pl-carga-in.erro { border-color: #ff6b6b; }
+
 </style>
 <style>
 [hidden] { display: none !important; }
@@ -874,6 +881,23 @@ body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
 .al-carregando { text-align: center; color: var(--txt-3); padding: 60px 0; }
 .al-rodape { text-align: center; margin-top: 30px; font-size: 12.5px; color: var(--txt-3); }
 .al-rodape a { color: var(--txt-2); }
+.al-abas { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); margin-bottom: 18px; }
+.al-abas button { flex: 1; border: 0; background: transparent; color: var(--txt-2); cursor: pointer; padding: 11px; border-radius: 999px; font: 600 14px var(--sans); }
+.al-abas button.on { background: var(--rosa); color: #fff; }
+.ev-card { border-radius: var(--r-sm); padding: 16px; background: var(--glass); border: 1px solid var(--line); margin-bottom: 14px; }
+.ev-card h3 { font: 600 17px var(--serif); margin: 0 0 4px; }
+.ev-comentario { color: var(--txt-2); font-size: 14.5px; line-height: 1.5; margin: 8px 0; white-space: pre-wrap; }
+.ev-fotos { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+.ev-fotos figure { margin: 0; }
+.ev-fotos img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 12px; display: block; }
+.ev-fotos figcaption { font-size: 12px; color: var(--txt-3); text-align: center; margin-top: 4px; }
+.ev-medidas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ev-graficos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.ev-graf { border-radius: var(--r-sm); padding: 14px; background: var(--glass); border: 1px solid var(--line); }
+.ev-graf b { font: 700 20px var(--serif); }
+.ev-graf span { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--txt-3); }
+.ev-graf svg { width: 100%; height: 44px; margin-top: 8px; }
+.ev-enviar { display: grid; gap: 10px; }
 .al-instalar { font-size: 12.5px; color: var(--txt-3); text-align: center; margin-top: 10px; }
 </style>
 </head>
@@ -991,11 +1015,38 @@ window.LK_CONFIG = {
 
   function db() {
     const d = lerDb() || { alunas: [], planilhas: [], videos: [], sessoes: [] };
+    if (!d.avaliacoes) d.avaliacoes = [];
+    if (!d.fotos) d.fotos = [];
+    if (!d.cargas) d.cargas = [];
     if (!d.playlists) d.playlists = PLAYLISTS_INICIAIS.map((p) => ({ ...p }));
     return d;
   }
   const ordenarPlaylists = (l) => l.slice().sort((a, b) => (a.ordem - b.ordem) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const salvarDb = (d) => localStorage.setItem(CHAVE_DB, JSON.stringify(d));
+
+  const numOuNull = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
+  function validarFoto(foto) {
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(foto || ''))) throw new Error('Foto inválida.');
+    if (String(foto).length > 1800000) throw new Error('Foto muito grande. Tente outra ou reduza o tamanho.');
+  }
+  function montarEvolucao(d, alunaId, soVisiveis) {
+    return d.avaliacoes.filter((a) => a.aluna_id === alunaId && (!soVisiveis || a.visivel))
+      .sort((x,y)=>x.data.localeCompare(y.data) || String(x.criada_em).localeCompare(String(y.criada_em)))
+      .map((a) => ({ ...a, fotos: d.fotos.filter((f)=>f.avaliacao_id===a.id).sort((x,y)=>x.ordem-y.ordem) }));
+  }
+  // Reduz a foto no aparelho antes de enviar (máx. 1000px, JPEG):
+  // fica leve no banco e a foto original nunca sai do celular.
+  async function comprimirFoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const escala = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * escala); c.height = Math.round(img.naturalHeight * escala);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.82);
+    } finally { URL.revokeObjectURL(url); }
+  }
 
   const local = {
     async alunaEntrar(usuario, senha) {
@@ -1026,6 +1077,38 @@ window.LK_CONFIG = {
     async alunaSair(token) {
       const d = db();
       d.sessoes = d.sessoes.filter((x) => x.token !== token);
+      salvarDb(d);
+    },
+
+    async alunaEvolucao(token) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) return { ok: false, erro: 'sessao' };
+      return { ok: true, avaliacoes: montarEvolucao(d, a.id, true) };
+    },
+    async alunaEnviarFoto(token, foto, legenda) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) throw new Error('Sessão expirada, entra de novo.');
+      validarFoto(foto);
+      const av = { id: novoId(), aluna_id: a.id, data: hoje(), comentario: '', peso: null, cintura: null, quadril: null, coxa: null, visivel: false, origem: 'aluna', criada_em: new Date().toISOString() };
+      d.avaliacoes.push(av);
+      d.fotos.push({ id: novoId(), avaliacao_id: av.id, legenda: legenda || '', foto, ordem: 1 });
+      salvarDb(d); return av.id;
+    },
+    async alunaCargas(token) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) return { ok: false, erro: 'sessao' };
+      return { ok: true, cargas: d.cargas.filter((c) => c.aluna_id === a.id).sort((x,y)=>y.data.localeCompare(x.data)) };
+    },
+    async alunaSalvarCarga(token, c) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) throw new Error('Sessão expirada, entra de novo.');
+      const h = hoje();
+      d.cargas = d.cargas.filter((x) => !(x.aluna_id===a.id && x.chave===c.chave && x.serie===c.serie && x.data===h));
+      if (c.carga != null && c.carga !== '') d.cargas.push({ id: novoId(), aluna_id: a.id, chave: c.chave, nome: c.nome, serie: c.serie, carga: Number(c.carga), data: h });
       salvarDb(d);
     },
 
@@ -1129,6 +1212,28 @@ window.LK_CONFIG = {
       d.playlists = d.playlists.filter((x) => x.id !== id);
       salvarDb(d);
     },
+    async listarEvolucao(alunaId) { return montarEvolucao(db(), alunaId, false); },
+    async salvarAvaliacao(av) {
+      const d = db();
+      (av.fotos || []).forEach((f) => validarFoto(f.foto));
+      let reg = av.id && d.avaliacoes.find((x) => x.id === av.id);
+      if (!reg) { reg = { id: novoId(), aluna_id: av.aluna_id, origem: 'admin', criada_em: new Date().toISOString() }; d.avaliacoes.push(reg); }
+      Object.assign(reg, { data: av.data, comentario: av.comentario || '', peso: numOuNull(av.peso), cintura: numOuNull(av.cintura), quadril: numOuNull(av.quadril), coxa: numOuNull(av.coxa), visivel: av.visivel !== false });
+      if (av.fotos && av.fotos.length) {
+        d.fotos = d.fotos.filter((f) => f.avaliacao_id !== reg.id);
+        av.fotos.forEach((f, i) => d.fotos.push({ id: novoId(), avaliacao_id: reg.id, legenda: f.legenda || '', foto: f.foto, ordem: i + 1 }));
+      }
+      salvarDb(d); return reg.id;
+    },
+    async excluirAvaliacao(id) {
+      const d = db();
+      d.avaliacoes = d.avaliacoes.filter((x) => x.id !== id);
+      d.fotos = d.fotos.filter((x) => x.avaliacao_id !== id);
+      salvarDb(d);
+    },
+    async listarCargas(alunaId) {
+      return db().cargas.filter((c) => c.aluna_id === alunaId).sort((x,y)=>y.data.localeCompare(x.data) || x.nome.localeCompare(y.nome,'pt-BR'));
+    },
   };
 
   // =====================================================================
@@ -1182,6 +1287,10 @@ window.LK_CONFIG = {
     alunaEntrar: (usuario, senha) => rpc('aluna_entrar', { p_usuario: usuario, p_senha: senha }),
     alunaDados: (token) => rpc('aluna_dados', { p_token: token }),
     alunaSair: (token) => rpc('aluna_sair', { p_token: token }),
+    alunaEvolucao: (token) => rpc('aluna_evolucao', { p_token: token }),
+    alunaEnviarFoto: (token, foto, legenda) => rpc('aluna_enviar_foto', { p_token: token, p_foto: foto, p_legenda: legenda || '' }),
+    alunaCargas: (token) => rpc('aluna_cargas', { p_token: token }),
+    alunaSalvarCarga: (token, c) => rpc('aluna_salvar_carga', { p_token: token, p_chave: c.chave, p_nome: c.nome, p_serie: c.serie, p_carga: c.carga === '' ? null : c.carga }),
 
     async adminSessao() {
       const t = await tokenAdmin();
@@ -1220,9 +1329,17 @@ window.LK_CONFIG = {
       p_id: p.id || null, p_nome: p.nome, p_emoji: p.emoji || null, p_url: p.url || null, p_ordem: p.ordem == null ? null : p.ordem,
     }, true),
     excluirPlaylist: (id) => rpc('admin_excluir_playlist', { p_id: id }, true),
+    listarEvolucao: (alunaId) => rpc('admin_listar_evolucao', { p_aluna: alunaId }, true),
+    salvarAvaliacao: (av) => rpc('admin_salvar_avaliacao', {
+      p_id: av.id || null, p_aluna: av.aluna_id, p_data: av.data, p_comentario: av.comentario || '',
+      p_peso: numOuNull(av.peso), p_cintura: numOuNull(av.cintura), p_quadril: numOuNull(av.quadril), p_coxa: numOuNull(av.coxa),
+      p_visivel: av.visivel !== false, p_fotos: av.fotos || [],
+    }, true),
+    excluirAvaliacao: (id) => rpc('admin_excluir_avaliacao', { p_id: id }, true),
+    listarCargas: (alunaId) => rpc('admin_listar_cargas', { p_aluna: alunaId }, true),
   };
 
-  window.LKDados = Object.assign({ modo: MODO }, MODO === 'supabase' ? supa : local);
+  window.LKDados = Object.assign({ modo: MODO, comprimirFoto }, MODO === 'supabase' ? supa : local);
   window.LKData = { hoje, somarMeses, somarDias, diasEntre, dataBR, statusAluna };
 })();
 
@@ -1785,24 +1902,36 @@ window.LK_CONFIG = {
     const legenda = dados.legenda || [];
     const treinos = dados.treinos || [];
     const prog = progresso(opts.chaveProgresso);
+    const cargas = opts.cargas || {}; // {chave: {anterior:{serie:{carga,data}}, hoje:{serie:carga}}}
+    const podeCarga = typeof opts.onSalvarCarga === 'function';
     const chaveAba = 'lk-treino-aba' + (opts.chaveProgresso ? ':' + opts.chaveProgresso : '');
     let atual = Math.min(Number(localStorage.getItem(chaveAba)) || 0, treinos.length - 1);
 
     const descansoDe = (nivel) => (nivel != null && legenda[nivel] ? legenda[nivel].descanso : '');
 
-    function chipSerie(s, idx, id) {
+    function chipSerie(s, idx, id, ex) {
       const cor = corNivel(legenda, s.nivel);
       const nomeNivel = s.nivel != null && legenda[s.nivel] ? legenda[s.nivel].nome : '';
       const desc = descansoDe(s.nivel);
       const feito = prog && prog.tem(id);
-      return `<button type="button" class="pl-serie${feito ? ' feito' : ''}" data-id="${id}" ${cor ? `style="--c:${cor}"` : ''} ${prog ? '' : 'disabled'}
+      const reg = (ex && cargas[ex.chave]) || {};
+      const ant = reg.anterior && reg.anterior[idx];
+      const hj = reg.hoje && reg.hoje[idx];
+      const fmtKg = (v) => String(v).replace('.', ',');
+      const campoCarga = podeCarga && ex ? `<label class="pl-carga">
+          <span>${ant ? `antes: ${fmtKg(ant.carga)} kg` : 'carga (kg)'}</span>
+          <input type="number" inputmode="decimal" step="0.5" min="0" class="pl-carga-in"
+            data-chave="${esc(ex.chave)}" data-nome="${esc(ex.nome)}" data-serie="${idx}"
+            value="${hj != null ? hj : ''}" placeholder="${ant ? fmtKg(ant.carga) : 'kg'}" aria-label="Carga da ${idx}ª série de ${esc(ex.nome)} em kg">
+        </label>` : '';
+      return `<div class="pl-serie-wrap"><button type="button" class="pl-serie${feito ? ' feito' : ''}" data-id="${id}" ${cor ? `style="--c:${cor}"` : ''} ${prog ? '' : 'disabled'}
         aria-pressed="${feito ? 'true' : 'false'}" title="${prog ? 'Toque para marcar como feita' : ''}">
         <span class="pl-serie-n">${idx}ª série</span>
         <b>${esc(s.reps)}</b>
         ${nomeNivel ? `<span class="pl-serie-int">${esc(nomeNivel)}</span>` : ''}
         ${desc ? `<span class="pl-serie-desc" title="Descanso depois desta série">⏱ ${esc(desc.charAt(0).toLowerCase() + desc.slice(1))}</span>` : ''}
         <span class="pl-serie-ok" aria-hidden="true">✓</span>
-      </button>`;
+      </button>${campoCarga}</div>`;
     }
 
     function exercicio(e, ti, ei) {
@@ -1813,7 +1942,7 @@ window.LK_CONFIG = {
       let corpoSeries = '';
       if (e.series.length) {
         corpoSeries = `<div class="pl-bloco-tit">${e.validas ? `${esc(e.validas)} séries válidas` : 'Séries'}</div>
-          <div class="pl-series">${e.series.map((s, si) => chipSerie(s, si + 1, `${ti}-${ei}-${si}`)).join('')}</div>`;
+          <div class="pl-series">${e.series.map((s, si) => chipSerie(s, si + 1, `${ti}-${ei}-${si}`, e)).join('')}</div>`;
       } else if (e.validas) {
         corpoSeries = `<div class="pl-bloco-tit">${esc(e.validas)} séries válidas</div>`;
       }
@@ -1860,7 +1989,7 @@ window.LK_CONFIG = {
           ${t.aquecimento && t.aquecimento.length ? `<div class="pl-aquec"><span class="pl-aquec-tag">Antes de começar</span>${t.aquecimento.map((a) => `<p>${esc(a)}</p>`).join('')}</div>` : ''}
           <div class="pl-lista">${t.exercicios.map((e, ei) => exercicio(e, atual, ei)).join('')}</div>
           ${t.cardio ? `<div class="pl-cardio"><span class="pl-aquec-tag">Para fechar</span><p>Cardio: <b>${esc(t.cardio)}</b></p></div>` : ''}
-          ${prog ? '<p class="pl-dica">Toque na série quando terminar: ela fica marcada e o cronômetro do descanso começa sozinho. As marcações zeram no dia seguinte.</p>' : ''}
+          ${prog ? '<p class="pl-dica">Toque na série quando terminar: ela fica marcada e o cronômetro do descanso começa sozinho. Anote a carga de cada série para comparar na próxima vez.</p>' : ''}
         </section>
         ${legenda.length ? `<details class="pl-legenda">
           <summary>Como ler as cores das séries</summary>
@@ -1869,6 +1998,17 @@ window.LK_CONFIG = {
         </details>` : ''}`;
     }
 
+    alvo.onchange = async (ev) => {
+      const inp = ev.target.closest('.pl-carga-in');
+      if (!inp || !podeCarga) return;
+      const v = inp.value.trim().replace(',', '.');
+      inp.disabled = true;
+      try {
+        await opts.onSalvarCarga({ chave: inp.dataset.chave, nome: inp.dataset.nome, serie: Number(inp.dataset.serie), carga: v === '' ? null : Number(v) });
+        inp.classList.add('salvo'); setTimeout(() => inp.classList.remove('salvo'), 1500);
+      } catch (e) { inp.classList.add('erro'); }
+      inp.disabled = false;
+    };
     alvo.onclick = (ev) => {
       const aba = ev.target.closest('.pl-aba');
       if (aba) {
@@ -2056,7 +2196,12 @@ window.LK_CONFIG = {
         </div>
       </section>
       ${alerta}
+      <nav class="al-abas" id="abasAluna">
+        <button type="button" class="on" data-aba="treino">Meu treino</button>
+        <button type="button" data-aba="evolucao">Minha evolução</button>
+      </nav>
       <div id="planilha"></div>
+      <div id="evolucao" hidden></div>
       <p class="al-instalar" id="instalar" hidden></p>`;
     mostrarInstalar();
     if (!d.planilha) {
@@ -2064,8 +2209,80 @@ window.LK_CONFIG = {
         <h2>Tua planilha tá sendo montada</h2><p>A Leticia tá preparando teu treino com todo carinho. Assim que ficar pronta, ela aparece aqui.</p></section>`;
       return;
     }
-    V.render(document.getElementById('planilha'), d.planilha.dados, {
-      videos: d.videos || {}, playlists: d.playlists || [], chaveProgresso: opts && opts.chave,
+    const tokenAtual = localStorage.getItem(CHAVE_TOKEN);
+    const previaMode = !!(opts && opts.chave === 'previa');
+    document.getElementById('abasAluna').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-aba]'); if (!b) return;
+      [...e.currentTarget.children].forEach((x) => x.classList.toggle('on', x === b));
+      document.getElementById('planilha').hidden = b.dataset.aba !== 'treino';
+      document.getElementById('evolucao').hidden = b.dataset.aba !== 'evolucao';
+      if (b.dataset.aba === 'evolucao' && !document.getElementById('evolucao').dataset.carregou) carregarEvolucao(tokenAtual, previaMode);
+    });
+    (async () => {
+      let cargas = {};
+      if (!previaMode && tokenAtual) {
+        try { cargas = agruparCargas((await D.alunaCargas(tokenAtual)).cargas || [], d.hoje || DT.hoje()); } catch (e) { /* migração pendente: treino segue sem cargas */ }
+      }
+      V.render(document.getElementById('planilha'), d.planilha.dados, {
+        videos: d.videos || {}, playlists: d.playlists || [], chaveProgresso: opts && opts.chave,
+        cargas, onSalvarCarga: previaMode ? null : (c) => D.alunaSalvarCarga(tokenAtual, c),
+      });
+    })();
+  }
+
+  function agruparCargas(lista, hojeStr) {
+    const mapa = {};
+    lista.forEach((c) => {
+      if (!mapa[c.chave]) mapa[c.chave] = { anterior: {}, hoje: {} };
+      if (c.data === hojeStr) mapa[c.chave].hoje[c.serie] = c.carga;
+      else if (!mapa[c.chave].anterior[c.serie] || c.data > mapa[c.chave].anterior[c.serie].data) mapa[c.chave].anterior[c.serie] = { carga: c.carga, data: c.data };
+    });
+    return mapa;
+  }
+  const fmtNum = (v) => v == null ? '' : String(v).replace('.', ',');
+  function graficoMedida(avaliacoes, campo, rotulo, unidade) {
+    const pts = avaliacoes.filter((a) => a[campo] != null);
+    if (!pts.length) return '';
+    const vals = pts.map((a) => Number(a[campo]));
+    const min = Math.min(...vals), max = Math.max(...vals), faixa = (max - min) || 1;
+    const coords = pts.map((a, i) => `${pts.length === 1 ? 50 : 4 + i * 92 / (pts.length - 1)},${38 - (Number(a[campo]) - min) / faixa * 30}`).join(' ');
+    const delta = vals.length > 1 ? vals[vals.length - 1] - vals[0] : 0;
+    return `<div class="ev-graf"><span>${rotulo}</span><b>${fmtNum(vals[vals.length - 1])} ${unidade}</b>
+      ${vals.length > 1 ? `<small style="color:${delta <= 0 ? '#6fdc9a' : '#ffb36b'}">${delta > 0 ? '+' : ''}${fmtNum(Math.round(delta * 10) / 10)} ${unidade} desde o início</small>` : ''}
+      <svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true"><polyline points="${coords}" fill="none" stroke="#ff4fa3" stroke-width="2.5" stroke-linejoin="round"/></svg></div>`;
+  }
+  async function carregarEvolucao(token, previaMode) {
+    const alvo = document.getElementById('evolucao');
+    alvo.dataset.carregou = '1';
+    if (previaMode) { alvo.innerHTML = '<section class="al-status"><div class="ico">📈</div><h2>Minha evolução</h2><p>Na prévia esta aba fica vazia. Para a aluna, aqui aparecem as fotos, medidas e comentários das avaliações.</p></section>'; return; }
+    alvo.innerHTML = '<p class="al-carregando">Carregando tua evolução…</p>';
+    let avaliacoes = [];
+    try { avaliacoes = (await D.alunaEvolucao(token)).avaliacoes || []; }
+    catch (e) { alvo.innerHTML = '<section class="al-status"><div class="ico">📈</div><h2>Quase lá</h2><p>A aba de evolução está sendo ativada. Tenta de novo mais tarde.</p></section>'; delete alvo.dataset.carregou; return; }
+    const graficos = [graficoMedida(avaliacoes, 'peso', 'Peso', 'kg'), graficoMedida(avaliacoes, 'cintura', 'Cintura', 'cm'), graficoMedida(avaliacoes, 'quadril', 'Quadril', 'cm'), graficoMedida(avaliacoes, 'coxa', 'Coxa', 'cm')].join('');
+    alvo.innerHTML = `
+      ${graficos ? `<div class="ev-graficos">${graficos}</div>` : ''}
+      ${avaliacoes.length ? avaliacoes.slice().reverse().map((a) => `<article class="ev-card">
+        <h3>Avaliação de ${DT.dataBR(a.data)}</h3>
+        ${a.comentario ? `<p class="ev-comentario">${esc(a.comentario)}</p>` : ''}
+        <div class="ev-medidas">${[['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']].filter(([c]) => a[c] != null).map(([c, r, u]) => `<span class="al-chip">${r}: ${fmtNum(a[c])} ${u}</span>`).join('')}</div>
+        ${a.fotos && a.fotos.length ? `<div class="ev-fotos">${a.fotos.map((f) => `<figure><img src="${f.foto}" alt="${esc(f.legenda || 'Foto de evolução')}"><figcaption>${esc(f.legenda || '')}</figcaption></figure>`).join('')}</div>` : ''}
+      </article>`).join('') : '<section class="al-status"><div class="ico">📸</div><h2>Tua evolução começa aqui</h2><p>Quando a Leticia registrar tua primeira avaliação, as fotos e medidas aparecem nesta aba.</p></section>'}
+      <article class="ev-card ev-enviar">
+        <h3>Enviar foto para avaliação</h3>
+        <p class="ev-comentario">Manda uma foto atual para a Leticia avaliar. Ela recebe, comenta e a foto entra na tua evolução.</p>
+        <label class="btn btn-white" style="text-align:center;cursor:pointer">📸 Escolher foto<input type="file" id="fotoEvolucao" accept="image/*" hidden></label>
+        <p class="al-erro" id="evMsg"></p>
+      </article>`;
+    document.getElementById('fotoEvolucao').addEventListener('change', async (e) => {
+      const arq = e.target.files[0]; if (!arq) return;
+      const msg = document.getElementById('evMsg'); msg.textContent = 'Enviando…';
+      try {
+        const foto = await D.comprimirFoto(arq);
+        await D.alunaEnviarFoto(token, foto, '');
+        msg.style.color = '#6fdc9a'; msg.textContent = 'Foto enviada! A Leticia vai avaliar e ela aparece aqui.';
+      } catch (err) { msg.textContent = 'Não consegui enviar. Confere a internet e tenta de novo.'; }
+      e.target.value = '';
     });
   }
 

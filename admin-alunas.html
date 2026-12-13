@@ -568,8 +568,6 @@ h1 em, h2 em, .big-quote em {
 /* listas de "Para quem é" e "Dúvidas": mesma margem esquerda das outras seções, largura de leitura confortável */
 .checklist, .honest, .faq { max-width: 860px; }
 
-</style>
-<style>
 /* planilha.css (inline) */
 /* LK Team · planilha de treino (área da aluna + prévia no painel) */
 
@@ -785,6 +783,15 @@ a.pl-musica-item:hover, a.pl-musica-item:active { border-color: var(--rosa); bac
   .pl-serie b { font-size: 15px; }
 }
 
+/* registro de cargas */
+.pl-serie-wrap { display: grid; gap: 6px; }
+.pl-serie-wrap .pl-serie { width: 100%; height: 100%; }
+.pl-carga { display: grid; gap: 3px; font-size: 11px; color: var(--txt-3); }
+.pl-carga-in { width: 100%; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(255,255,255,.04); color: var(--txt); font: 600 15px var(--sans); }
+.pl-carga-in:focus { outline: none; border-color: var(--rosa); }
+.pl-carga-in.salvo { border-color: #6fdc9a; }
+.pl-carga-in.erro { border-color: #ff6b6b; }
+
 </style>
 <style>
 [hidden] { display: none !important; }
@@ -912,6 +919,10 @@ body { overflow-x: auto; }
 .linha-pl .pl-emoji { width: 54px; text-align: center; padding: 10px 6px; font-size: 18px; }
 .linha-pl .pl-nome { flex: 1; min-width: 0; }
 .adm-link:disabled { opacity: .35; cursor: default; }
+.adm-ev-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-top: 10px; }
+.adm-ev-fotos img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; display: block; }
+.adm-ev-item { padding: 14px; border-radius: 12px; background: rgba(255,255,255,.025); border: 1px solid var(--line); margin-bottom: 10px; font-size: 13.5px; }
+.adm-ev-item .acoes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 @media (max-width: 760px) { .adm-abas { display: flex; overflow-x: auto; } .adm-abas button { white-space: nowrap; } }
 .com-video { color: #6fdc9a; }
 
@@ -1108,11 +1119,38 @@ window.LK_CONFIG = {
 
   function db() {
     const d = lerDb() || { alunas: [], planilhas: [], videos: [], sessoes: [] };
+    if (!d.avaliacoes) d.avaliacoes = [];
+    if (!d.fotos) d.fotos = [];
+    if (!d.cargas) d.cargas = [];
     if (!d.playlists) d.playlists = PLAYLISTS_INICIAIS.map((p) => ({ ...p }));
     return d;
   }
   const ordenarPlaylists = (l) => l.slice().sort((a, b) => (a.ordem - b.ordem) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const salvarDb = (d) => localStorage.setItem(CHAVE_DB, JSON.stringify(d));
+
+  const numOuNull = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
+  function validarFoto(foto) {
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(foto || ''))) throw new Error('Foto inválida.');
+    if (String(foto).length > 1800000) throw new Error('Foto muito grande. Tente outra ou reduza o tamanho.');
+  }
+  function montarEvolucao(d, alunaId, soVisiveis) {
+    return d.avaliacoes.filter((a) => a.aluna_id === alunaId && (!soVisiveis || a.visivel))
+      .sort((x,y)=>x.data.localeCompare(y.data) || String(x.criada_em).localeCompare(String(y.criada_em)))
+      .map((a) => ({ ...a, fotos: d.fotos.filter((f)=>f.avaliacao_id===a.id).sort((x,y)=>x.ordem-y.ordem) }));
+  }
+  // Reduz a foto no aparelho antes de enviar (máx. 1000px, JPEG):
+  // fica leve no banco e a foto original nunca sai do celular.
+  async function comprimirFoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const escala = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * escala); c.height = Math.round(img.naturalHeight * escala);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.82);
+    } finally { URL.revokeObjectURL(url); }
+  }
 
   const local = {
     async alunaEntrar(usuario, senha) {
@@ -1143,6 +1181,38 @@ window.LK_CONFIG = {
     async alunaSair(token) {
       const d = db();
       d.sessoes = d.sessoes.filter((x) => x.token !== token);
+      salvarDb(d);
+    },
+
+    async alunaEvolucao(token) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) return { ok: false, erro: 'sessao' };
+      return { ok: true, avaliacoes: montarEvolucao(d, a.id, true) };
+    },
+    async alunaEnviarFoto(token, foto, legenda) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) throw new Error('Sessão expirada, entra de novo.');
+      validarFoto(foto);
+      const av = { id: novoId(), aluna_id: a.id, data: hoje(), comentario: '', peso: null, cintura: null, quadril: null, coxa: null, visivel: false, origem: 'aluna', criada_em: new Date().toISOString() };
+      d.avaliacoes.push(av);
+      d.fotos.push({ id: novoId(), avaliacao_id: av.id, legenda: legenda || '', foto, ordem: 1 });
+      salvarDb(d); return av.id;
+    },
+    async alunaCargas(token) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) return { ok: false, erro: 'sessao' };
+      return { ok: true, cargas: d.cargas.filter((c) => c.aluna_id === a.id).sort((x,y)=>y.data.localeCompare(x.data)) };
+    },
+    async alunaSalvarCarga(token, c) {
+      const d = db(); const ses = d.sessoes.find((x) => x.token === token);
+      const a = ses && d.alunas.find((x) => x.id === ses.aluna_id);
+      if (!a) throw new Error('Sessão expirada, entra de novo.');
+      const h = hoje();
+      d.cargas = d.cargas.filter((x) => !(x.aluna_id===a.id && x.chave===c.chave && x.serie===c.serie && x.data===h));
+      if (c.carga != null && c.carga !== '') d.cargas.push({ id: novoId(), aluna_id: a.id, chave: c.chave, nome: c.nome, serie: c.serie, carga: Number(c.carga), data: h });
       salvarDb(d);
     },
 
@@ -1246,6 +1316,28 @@ window.LK_CONFIG = {
       d.playlists = d.playlists.filter((x) => x.id !== id);
       salvarDb(d);
     },
+    async listarEvolucao(alunaId) { return montarEvolucao(db(), alunaId, false); },
+    async salvarAvaliacao(av) {
+      const d = db();
+      (av.fotos || []).forEach((f) => validarFoto(f.foto));
+      let reg = av.id && d.avaliacoes.find((x) => x.id === av.id);
+      if (!reg) { reg = { id: novoId(), aluna_id: av.aluna_id, origem: 'admin', criada_em: new Date().toISOString() }; d.avaliacoes.push(reg); }
+      Object.assign(reg, { data: av.data, comentario: av.comentario || '', peso: numOuNull(av.peso), cintura: numOuNull(av.cintura), quadril: numOuNull(av.quadril), coxa: numOuNull(av.coxa), visivel: av.visivel !== false });
+      if (av.fotos && av.fotos.length) {
+        d.fotos = d.fotos.filter((f) => f.avaliacao_id !== reg.id);
+        av.fotos.forEach((f, i) => d.fotos.push({ id: novoId(), avaliacao_id: reg.id, legenda: f.legenda || '', foto: f.foto, ordem: i + 1 }));
+      }
+      salvarDb(d); return reg.id;
+    },
+    async excluirAvaliacao(id) {
+      const d = db();
+      d.avaliacoes = d.avaliacoes.filter((x) => x.id !== id);
+      d.fotos = d.fotos.filter((x) => x.avaliacao_id !== id);
+      salvarDb(d);
+    },
+    async listarCargas(alunaId) {
+      return db().cargas.filter((c) => c.aluna_id === alunaId).sort((x,y)=>y.data.localeCompare(x.data) || x.nome.localeCompare(y.nome,'pt-BR'));
+    },
   };
 
   // =====================================================================
@@ -1299,6 +1391,10 @@ window.LK_CONFIG = {
     alunaEntrar: (usuario, senha) => rpc('aluna_entrar', { p_usuario: usuario, p_senha: senha }),
     alunaDados: (token) => rpc('aluna_dados', { p_token: token }),
     alunaSair: (token) => rpc('aluna_sair', { p_token: token }),
+    alunaEvolucao: (token) => rpc('aluna_evolucao', { p_token: token }),
+    alunaEnviarFoto: (token, foto, legenda) => rpc('aluna_enviar_foto', { p_token: token, p_foto: foto, p_legenda: legenda || '' }),
+    alunaCargas: (token) => rpc('aluna_cargas', { p_token: token }),
+    alunaSalvarCarga: (token, c) => rpc('aluna_salvar_carga', { p_token: token, p_chave: c.chave, p_nome: c.nome, p_serie: c.serie, p_carga: c.carga === '' ? null : c.carga }),
 
     async adminSessao() {
       const t = await tokenAdmin();
@@ -1337,9 +1433,17 @@ window.LK_CONFIG = {
       p_id: p.id || null, p_nome: p.nome, p_emoji: p.emoji || null, p_url: p.url || null, p_ordem: p.ordem == null ? null : p.ordem,
     }, true),
     excluirPlaylist: (id) => rpc('admin_excluir_playlist', { p_id: id }, true),
+    listarEvolucao: (alunaId) => rpc('admin_listar_evolucao', { p_aluna: alunaId }, true),
+    salvarAvaliacao: (av) => rpc('admin_salvar_avaliacao', {
+      p_id: av.id || null, p_aluna: av.aluna_id, p_data: av.data, p_comentario: av.comentario || '',
+      p_peso: numOuNull(av.peso), p_cintura: numOuNull(av.cintura), p_quadril: numOuNull(av.quadril), p_coxa: numOuNull(av.coxa),
+      p_visivel: av.visivel !== false, p_fotos: av.fotos || [],
+    }, true),
+    excluirAvaliacao: (id) => rpc('admin_excluir_avaliacao', { p_id: id }, true),
+    listarCargas: (alunaId) => rpc('admin_listar_cargas', { p_aluna: alunaId }, true),
   };
 
-  window.LKDados = Object.assign({ modo: MODO }, MODO === 'supabase' ? supa : local);
+  window.LKDados = Object.assign({ modo: MODO, comprimirFoto }, MODO === 'supabase' ? supa : local);
   window.LKData = { hoje, somarMeses, somarDias, diasEntre, dataBR, statusAluna };
 })();
 
@@ -1902,24 +2006,36 @@ window.LK_CONFIG = {
     const legenda = dados.legenda || [];
     const treinos = dados.treinos || [];
     const prog = progresso(opts.chaveProgresso);
+    const cargas = opts.cargas || {}; // {chave: {anterior:{serie:{carga,data}}, hoje:{serie:carga}}}
+    const podeCarga = typeof opts.onSalvarCarga === 'function';
     const chaveAba = 'lk-treino-aba' + (opts.chaveProgresso ? ':' + opts.chaveProgresso : '');
     let atual = Math.min(Number(localStorage.getItem(chaveAba)) || 0, treinos.length - 1);
 
     const descansoDe = (nivel) => (nivel != null && legenda[nivel] ? legenda[nivel].descanso : '');
 
-    function chipSerie(s, idx, id) {
+    function chipSerie(s, idx, id, ex) {
       const cor = corNivel(legenda, s.nivel);
       const nomeNivel = s.nivel != null && legenda[s.nivel] ? legenda[s.nivel].nome : '';
       const desc = descansoDe(s.nivel);
       const feito = prog && prog.tem(id);
-      return `<button type="button" class="pl-serie${feito ? ' feito' : ''}" data-id="${id}" ${cor ? `style="--c:${cor}"` : ''} ${prog ? '' : 'disabled'}
+      const reg = (ex && cargas[ex.chave]) || {};
+      const ant = reg.anterior && reg.anterior[idx];
+      const hj = reg.hoje && reg.hoje[idx];
+      const fmtKg = (v) => String(v).replace('.', ',');
+      const campoCarga = podeCarga && ex ? `<label class="pl-carga">
+          <span>${ant ? `antes: ${fmtKg(ant.carga)} kg` : 'carga (kg)'}</span>
+          <input type="number" inputmode="decimal" step="0.5" min="0" class="pl-carga-in"
+            data-chave="${esc(ex.chave)}" data-nome="${esc(ex.nome)}" data-serie="${idx}"
+            value="${hj != null ? hj : ''}" placeholder="${ant ? fmtKg(ant.carga) : 'kg'}" aria-label="Carga da ${idx}ª série de ${esc(ex.nome)} em kg">
+        </label>` : '';
+      return `<div class="pl-serie-wrap"><button type="button" class="pl-serie${feito ? ' feito' : ''}" data-id="${id}" ${cor ? `style="--c:${cor}"` : ''} ${prog ? '' : 'disabled'}
         aria-pressed="${feito ? 'true' : 'false'}" title="${prog ? 'Toque para marcar como feita' : ''}">
         <span class="pl-serie-n">${idx}ª série</span>
         <b>${esc(s.reps)}</b>
         ${nomeNivel ? `<span class="pl-serie-int">${esc(nomeNivel)}</span>` : ''}
         ${desc ? `<span class="pl-serie-desc" title="Descanso depois desta série">⏱ ${esc(desc.charAt(0).toLowerCase() + desc.slice(1))}</span>` : ''}
         <span class="pl-serie-ok" aria-hidden="true">✓</span>
-      </button>`;
+      </button>${campoCarga}</div>`;
     }
 
     function exercicio(e, ti, ei) {
@@ -1930,7 +2046,7 @@ window.LK_CONFIG = {
       let corpoSeries = '';
       if (e.series.length) {
         corpoSeries = `<div class="pl-bloco-tit">${e.validas ? `${esc(e.validas)} séries válidas` : 'Séries'}</div>
-          <div class="pl-series">${e.series.map((s, si) => chipSerie(s, si + 1, `${ti}-${ei}-${si}`)).join('')}</div>`;
+          <div class="pl-series">${e.series.map((s, si) => chipSerie(s, si + 1, `${ti}-${ei}-${si}`, e)).join('')}</div>`;
       } else if (e.validas) {
         corpoSeries = `<div class="pl-bloco-tit">${esc(e.validas)} séries válidas</div>`;
       }
@@ -1977,7 +2093,7 @@ window.LK_CONFIG = {
           ${t.aquecimento && t.aquecimento.length ? `<div class="pl-aquec"><span class="pl-aquec-tag">Antes de começar</span>${t.aquecimento.map((a) => `<p>${esc(a)}</p>`).join('')}</div>` : ''}
           <div class="pl-lista">${t.exercicios.map((e, ei) => exercicio(e, atual, ei)).join('')}</div>
           ${t.cardio ? `<div class="pl-cardio"><span class="pl-aquec-tag">Para fechar</span><p>Cardio: <b>${esc(t.cardio)}</b></p></div>` : ''}
-          ${prog ? '<p class="pl-dica">Toque na série quando terminar: ela fica marcada e o cronômetro do descanso começa sozinho. As marcações zeram no dia seguinte.</p>' : ''}
+          ${prog ? '<p class="pl-dica">Toque na série quando terminar: ela fica marcada e o cronômetro do descanso começa sozinho. Anote a carga de cada série para comparar na próxima vez.</p>' : ''}
         </section>
         ${legenda.length ? `<details class="pl-legenda">
           <summary>Como ler as cores das séries</summary>
@@ -1986,6 +2102,17 @@ window.LK_CONFIG = {
         </details>` : ''}`;
     }
 
+    alvo.onchange = async (ev) => {
+      const inp = ev.target.closest('.pl-carga-in');
+      if (!inp || !podeCarga) return;
+      const v = inp.value.trim().replace(',', '.');
+      inp.disabled = true;
+      try {
+        await opts.onSalvarCarga({ chave: inp.dataset.chave, nome: inp.dataset.nome, serie: Number(inp.dataset.serie), carga: v === '' ? null : Number(v) });
+        inp.classList.add('salvo'); setTimeout(() => inp.classList.remove('salvo'), 1500);
+      } catch (e) { inp.classList.add('erro'); }
+      inp.disabled = false;
+    };
     alvo.onclick = (ev) => {
       const aba = ev.target.closest('.pl-aba');
       if (aba) {
@@ -2228,7 +2355,9 @@ window.LK_CONFIG = {
           <b>Escolher arquivo Excel (.xlsx)</b><span>ou arraste o arquivo pra cá</span></label>
         <div id="resumo"></div>
       </section>
-      <section class="adm-sec"><h3>Histórico de planilhas</h3><div class="adm-hist" id="hist"><p class="adm-dica">Carregando…</p></div></section>`}`;
+      <section class="adm-sec"><h3>Histórico de planilhas</h3><div class="adm-hist" id="hist"><p class="adm-dica">Carregando…</p></div></section>
+      <section class="adm-sec"><h3>Evolução (fotos e medidas)</h3><div id="evolucaoAdm"><p class="adm-dica">Carregando…</p></div></section>
+      <section class="adm-sec"><h3>Cargas registradas</h3><div id="cargasAdm"><p class="adm-dica">Carregando…</p></div></section>`}`;
 
     const fNome = $('fNome'), fUsuario = $('fUsuario'), fInicio = $('fInicio'), fFim = $('fFim');
     let usuarioMexido = !nova;
@@ -2303,6 +2432,8 @@ window.LK_CONFIG = {
       });
       ligarUpload(a);
       carregarHistorico(a);
+      carregarEvolucaoAdm(a);
+      carregarCargasAdm(a);
     }
 
     const copiar = $('copiarMsg');
@@ -2414,6 +2545,103 @@ window.LK_CONFIG = {
         if (b.dataset.excluir && confirm('Excluir esta planilha antiga do histórico?')) { await D.excluirPlanilha(b.dataset.excluir); carregarHistorico(aluna); }
       } catch (err) { tratarErro(err); }
     };
+  }
+
+  // ---------------- evolução e cargas ----------------
+  const fmtNum = (v) => v == null ? '' : String(v).replace('.', ',');
+  async function carregarEvolucaoAdm(aluna) {
+    const alvo = $('evolucaoAdm'); if (!alvo) return;
+    let lista;
+    try { lista = await D.listarEvolucao(aluna.id); }
+    catch (err) { alvo.innerHTML = `<div class="adm-erro">Não consegui carregar a evolução. Se a migração do banco ainda não foi rodada, rode o arquivo supabase-migracao-evolucao-cargas.sql no SQL Editor. (${esc(erroMsg(err))})</div>`; return; }
+    const hoje = DT.hoje();
+    alvo.innerHTML = `
+      <form id="fAvaliacao" autocomplete="off">
+        <input type="hidden" id="avId">
+        <div class="adm-grid">
+          <div class="adm-campo"><label for="avData">Data da avaliação</label><input class="adm-input" type="date" id="avData" required value="${hoje}"></div>
+          <div class="adm-campo"><label for="avFotos">Fotos (antes/depois, pode várias)</label><input class="adm-input" type="file" id="avFotos" accept="image/*" multiple>
+            <div class="adm-dica">As fotos são reduzidas automaticamente e só você e a aluna veem.</div></div>
+          <div class="adm-campo"><label for="avPeso">Peso (kg)</label><input class="adm-input" type="number" step="0.1" min="0" id="avPeso"></div>
+          <div class="adm-campo"><label for="avCintura">Cintura (cm)</label><input class="adm-input" type="number" step="0.1" min="0" id="avCintura"></div>
+          <div class="adm-campo"><label for="avQuadril">Quadril (cm)</label><input class="adm-input" type="number" step="0.1" min="0" id="avQuadril"></div>
+          <div class="adm-campo"><label for="avCoxa">Coxa (cm)</label><input class="adm-input" type="number" step="0.1" min="0" id="avCoxa"></div>
+          <div class="adm-campo full"><label for="avComentario">Comentário para a aluna</label><textarea class="adm-input" id="avComentario" placeholder="Ex.: glúteo respondeu muito bem esse mês…"></textarea></div>
+        </div>
+        <div class="adm-rodape-dlg"><span class="adm-dica" id="avDica"></span><button type="submit" class="adm-link rosa" id="avSalvar">Salvar avaliação</button></div>
+      </form>
+      <div id="avLista" style="margin-top:16px">
+      ${lista.length ? lista.slice().reverse().map((a) => `<div class="adm-ev-item" data-av="${a.id}">
+        <b>${DT.dataBR(a.data)}</b> ${a.visivel ? '<span class="adm-tag st-ativa"><i></i>Visível para a aluna</span>' : '<span class="adm-tag st-vencendo"><i></i>Pendente (enviada pela aluna)</span>'}
+        ${a.comentario ? `<p style="margin:8px 0;color:var(--txt-2);white-space:pre-wrap">${esc(a.comentario)}</p>` : ''}
+        <div class="adm-dica">${[['peso','Peso','kg'],['cintura','Cintura','cm'],['quadril','Quadril','cm'],['coxa','Coxa','cm']].filter(([c]) => a[c] != null).map(([c, r, u]) => `${r}: ${fmtNum(a[c])} ${u}`).join(' · ')}</div>
+        ${a.fotos && a.fotos.length ? `<div class="adm-ev-fotos">${a.fotos.map((f) => `<img src="${f.foto}" alt="${esc(f.legenda || 'Foto de evolução')}">`).join('')}</div>` : ''}
+        <div class="acoes">
+          <button type="button" class="adm-link" data-ev-editar="${a.id}">Editar / comentar</button>
+          ${a.visivel ? '' : `<button type="button" class="adm-link rosa" data-ev-publicar="${a.id}">Publicar para a aluna</button>`}
+          <button type="button" class="adm-link perigo" data-ev-excluir="${a.id}">Excluir</button>
+        </div></div>`).join('') : '<p class="adm-dica">Nenhuma avaliação ainda.</p>'}
+      </div>`;
+    $('fAvaliacao').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('avSalvar'); btn.disabled = true; btn.textContent = 'Salvando…';
+      try {
+        const arquivos = [...$('avFotos').files];
+        const fotos = [];
+        for (const arq of arquivos) fotos.push({ legenda: '', foto: await D.comprimirFoto(arq) });
+        await D.salvarAvaliacao({
+          id: $('avId').value || null, aluna_id: aluna.id, data: $('avData').value,
+          comentario: $('avComentario').value.trim(), peso: $('avPeso').value, cintura: $('avCintura').value,
+          quadril: $('avQuadril').value, coxa: $('avCoxa').value, visivel: true, fotos,
+        });
+        toast('Avaliação salva!');
+        carregarEvolucaoAdm(aluna);
+      } catch (err) { btn.disabled = false; btn.textContent = 'Salvar avaliação'; tratarErro(err); }
+    });
+    $('avLista').onclick = async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      try {
+        if (b.dataset.evEditar) {
+          const a = lista.find((x) => String(x.id) === b.dataset.evEditar);
+          $('avId').value = a.id; $('avData').value = a.data; $('avComentario').value = a.comentario || '';
+          $('avPeso').value = a.peso ?? ''; $('avCintura').value = a.cintura ?? ''; $('avQuadril').value = a.quadril ?? ''; $('avCoxa').value = a.coxa ?? '';
+          $('avDica').textContent = 'Editando: as fotos atuais são mantidas se você não escolher novas.';
+          $('avSalvar').textContent = 'Salvar e publicar';
+          $('fAvaliacao').scrollIntoView({ behavior: 'smooth' });
+        }
+        if (b.dataset.evPublicar) {
+          const a = lista.find((x) => String(x.id) === b.dataset.evPublicar);
+          await D.salvarAvaliacao({ ...a, aluna_id: aluna.id, visivel: true, fotos: [] });
+          toast('Publicada para a aluna!'); carregarEvolucaoAdm(aluna);
+        }
+        if (b.dataset.evExcluir && confirm('Excluir esta avaliação e as fotos dela?')) {
+          await D.excluirAvaliacao(b.dataset.evExcluir); carregarEvolucaoAdm(aluna);
+        }
+      } catch (err) { tratarErro(err); }
+    };
+  }
+  async function carregarCargasAdm(aluna) {
+    const alvo = $('cargasAdm'); if (!alvo) return;
+    let lista;
+    try { lista = await D.listarCargas(aluna.id); }
+    catch (err) { alvo.innerHTML = `<div class="adm-erro">Não consegui carregar as cargas. (${esc(erroMsg(err))})</div>`; return; }
+    if (!lista.length) { alvo.innerHTML = '<p class="adm-dica">A aluna ainda não registrou cargas. Ela anota no treino, embaixo de cada série.</p>'; return; }
+    const porEx = {};
+    lista.forEach((c) => { (porEx[c.chave] = porEx[c.chave] || { nome: c.nome, itens: [] }).itens.push(c); });
+    const limite = DT.somarDias(DT.hoje(), -30);
+    const resumo = Object.values(porEx).map((g) => {
+      const maxSerie = Math.max(...g.itens.map((c) => c.serie));
+      const serie = g.itens.filter((c) => c.serie === maxSerie).sort((x, y) => x.data.localeCompare(y.data));
+      const recentes = serie.filter((c) => c.data >= limite);
+      const base = recentes[0] || serie[0], atual = serie[serie.length - 1];
+      return { nome: g.nome, base, atual, delta: atual.carga - base.carga, registros: g.itens.length };
+    }).sort((x, y) => y.delta - x.delta);
+    alvo.innerHTML = `
+      <p class="adm-dica" style="margin:0 0 10px">Resumo dos últimos 30 dias (última série de cada exercício):</p>
+      ${resumo.map((r) => `<div class="adm-hist-item"><span><b>${esc(r.nome)}</b><br><small>${fmtNum(r.base.carga)} kg (${DT.dataBR(r.base.data)}) → ${fmtNum(r.atual.carga)} kg (${DT.dataBR(r.atual.data)}) · ${r.registros} registros</small></span>
+        <span class="adm-tag ${r.delta > 0 ? 'st-ativa' : 'st-pausada'}">${r.delta > 0 ? `▲ +${fmtNum(Math.round(r.delta * 10) / 10)} kg` : r.delta < 0 ? `▼ ${fmtNum(Math.round(r.delta * 10) / 10)} kg` : '— travou'}</span></div>`).join('')}
+      <details style="margin-top:12px"><summary class="adm-dica" style="cursor:pointer">Histórico completo</summary>
+      <div class="adm-hist" style="margin-top:8px">${lista.slice(0, 200).map((c) => `<div class="adm-hist-item"><span>${DT.dataBR(c.data)} · ${esc(c.nome)} · ${c.serie}ª série</span><b>${fmtNum(c.carga)} kg</b></div>`).join('')}</div></details>`;
   }
 
   // ---------------- vídeos ----------------
