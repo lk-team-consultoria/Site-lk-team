@@ -822,7 +822,7 @@ body { overflow-x: auto; }
 .adm-abas button { border: none; background: transparent; color: var(--txt-2); cursor: pointer; padding: 9px 18px; border-radius: 999px; font: 600 13.5px/1 var(--sans); }
 .adm-abas button.on { background: var(--rosa); color: #fff; }
 
-.adm-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+.adm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
 .adm-stat { border-radius: var(--r-sm); padding: 16px 18px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; text-align: left; color: inherit; font: inherit; }
 .adm-stat.on { border-color: var(--rosa); }
 .adm-stat b { display: block; font: 700 28px/1 var(--serif); }
@@ -853,6 +853,9 @@ body { overflow-x: auto; }
 .st-vencida { color: #ff7b8f; background: rgba(255, 77, 109, .12); }
 .st-pausada { color: #b9aec2; background: rgba(255, 255, 255, .07); }
 .st-aguardando { color: #7cc8ff; background: rgba(92, 200, 255, .1); }
+.adm-atualizacao { margin-top: 7px; }
+.adm-stat.alerta b { color: #ff7b8f; }
+.adm-stat.aviso b { color: #ffb36b; }
 .adm-vazio { color: var(--txt-3); font-size: 14px; padding: 30px; text-align: center; border: 1px dashed var(--line-2); border-radius: var(--r-sm); }
 .adm-erro { border-radius: 12px; padding: 12px 14px; background: rgba(255, 100, 100, .07); border: 1px solid rgba(255, 100, 100, .3); color: #ffb0b0; font-size: 13.5px; }
 
@@ -1105,6 +1108,14 @@ window.LK_CONFIG = {
     if (h > a.acesso_fim) return 'vencida';
     return diasEntre(h, a.acesso_fim) <= 7 ? 'vencendo' : 'ativa';
   }
+  // Atualização (fotos/medidas): 'sem-data' | 'vencida' | 'semana' | 'ok'
+  // 'semana' = vence hoje ou nos próximos 7 dias (hora de cobrar).
+  function statusAtualizacao(a, ref) {
+    if (!a || !a.proxima_atualizacao) return 'sem-data';
+    const dias = diasEntre(ref || hoje(), String(a.proxima_atualizacao).slice(0, 10));
+    if (dias < 0) return 'vencida';
+    return dias <= 7 ? 'semana' : 'ok';
+  }
 
   async function sha256(t) {
     const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
@@ -1244,7 +1255,7 @@ window.LK_CONFIG = {
       let reg = a.id && d.alunas.find((x) => x.id === a.id);
       if (!reg) {
         if (!a.senha || a.senha.length < 4) throw new Error('A senha precisa ter pelo menos 4 caracteres');
-        reg = { id: novoId(), criada_em: new Date().toISOString() };
+        reg = { id: novoId(), criada_em: new Date().toISOString(), ultima_atualizacao: null, proxima_atualizacao: null };
         d.alunas.push(reg);
       }
       Object.assign(reg, {
@@ -1257,6 +1268,15 @@ window.LK_CONFIG = {
       }
       salvarDb(d);
       return reg.id;
+    },
+    async salvarAtualizacao(id, ultima, proxima) {
+      const d = db();
+      const reg = d.alunas.find((x) => x.id === id);
+      if (!reg) throw new Error('Aluna não encontrada.');
+      if (ultima && proxima && proxima < ultima) throw new Error('A próxima atualização está antes da última.');
+      reg.ultima_atualizacao = ultima || null;
+      reg.proxima_atualizacao = proxima || null;
+      salvarDb(d);
     },
     async excluirAluna(id) {
       const d = db();
@@ -1426,6 +1446,9 @@ window.LK_CONFIG = {
       p_id: a.id || null, p_nome: a.nome, p_usuario: a.usuario, p_senha: a.senha || null, p_whatsapp: a.whatsapp || null,
       p_acesso_inicio: a.acesso_inicio, p_acesso_fim: a.acesso_fim, p_pausada: !!a.pausada, p_observacao: a.observacao || null,
     }, true),
+    salvarAtualizacao: (id, ultima, proxima) => rpc('admin_salvar_atualizacao', {
+      p_aluna: id, p_ultima_atualizacao: ultima || null, p_proxima_atualizacao: proxima || null,
+    }, true),
     excluirAluna: (id) => rpc('admin_excluir_aluna', { p_id: id }, true),
     listarPlanilhas: (alunaId) => rpc('admin_listar_planilhas', { p_aluna: alunaId }, true),
     publicarPlanilha: (alunaId, nomeArquivo, dados) => rpc('admin_publicar_planilha', { p_aluna: alunaId, p_nome_arquivo: nomeArquivo, p_dados: dados }, true),
@@ -1451,7 +1474,7 @@ window.LK_CONFIG = {
   };
 
   window.LKDados = Object.assign({ modo: MODO, comprimirFoto }, MODO === 'supabase' ? supa : local);
-  window.LKData = { hoje, somarMeses, somarDias, diasEntre, dataBR, statusAluna };
+  window.LKData = { hoje, somarMeses, somarDias, diasEntre, dataBR, statusAluna, statusAtualizacao };
 })();
 
 </script>
@@ -2256,34 +2279,54 @@ window.LK_CONFIG = {
     }
   }
 
+  // Atualização (fotos/medidas) só cobra de quem está com acesso ativo.
+  const comAcesso = (a) => a.status === 'ativa' || a.status === 'vencendo';
+  const atualizacaoDe = (a) => DT.statusAtualizacao(a);
+
   function desenharAlunas() {
     const conta = (f) => alunas.filter(f).length;
     const cards = [
-      ['todas', alunas.length, 'Alunas'],
-      ['ativas', conta((a) => a.status === 'ativa' || a.status === 'vencendo'), 'Com acesso'],
-      ['vencendo', conta((a) => a.status === 'vencendo'), 'Vencem em 7 dias'],
-      ['vencidas', conta((a) => a.status === 'vencida'), 'Vencidas'],
+      ['todas', alunas.length, 'Alunas', ''],
+      ['ativas', conta(comAcesso), 'Com acesso', ''],
+      ['vencendo', conta((a) => a.status === 'vencendo'), 'Acesso vence em 7 dias', ''],
+      ['vencidas', conta((a) => a.status === 'vencida'), 'Acesso vencido', ''],
+      ['atualizacao-vencida', conta((a) => comAcesso(a) && atualizacaoDe(a) === 'vencida'), 'Atualização vencida', 'alerta'],
+      ['atualizacao-semana', conta((a) => comAcesso(a) && atualizacaoDe(a) === 'semana'), 'Atualização em 7 dias', 'aviso'],
     ];
-    $('stats').innerHTML = cards.map(([k, n, t]) => `<button type="button" class="adm-stat${filtro === k ? ' on' : ''}" data-f="${k}"><b>${n}</b><span>${t}</span></button>`).join('');
+    $('stats').innerHTML = cards.map(([k, n, t, cls]) => `<button type="button" class="adm-stat ${cls}${filtro === k ? ' on' : ''}" data-f="${k}"><b>${n}</b><span>${t}</span></button>`).join('');
 
     const q = P.normalizar($('busca').value);
-    const lista = alunas.filter((a) => {
-      if (filtro === 'ativas' && !(a.status === 'ativa' || a.status === 'vencendo')) return false;
+    let lista = alunas.filter((a) => {
+      if (filtro === 'ativas' && !comAcesso(a)) return false;
       if (filtro === 'vencendo' && a.status !== 'vencendo') return false;
       if (filtro === 'vencidas' && a.status !== 'vencida') return false;
+      if (filtro === 'atualizacao-vencida' && !(comAcesso(a) && atualizacaoDe(a) === 'vencida')) return false;
+      if (filtro === 'atualizacao-semana' && !(comAcesso(a) && atualizacaoDe(a) === 'semana')) return false;
       return !q || P.normalizar(a.nome).includes(q) || a.usuario.includes(q);
     });
+    // Nos filtros de atualização, a mais atrasada (ou a que vence antes) vem primeiro.
+    if (filtro.startsWith('atualizacao-')) {
+      lista = lista.slice().sort((x, y) => String(x.proxima_atualizacao).localeCompare(String(y.proxima_atualizacao)));
+    }
     if (!alunas.length) {
       $('lista').innerHTML = '<p class="adm-vazio">Nenhuma aluna cadastrada ainda. Clique em <b>+ Nova aluna</b> para começar.</p>';
       return;
     }
     if (!lista.length) { $('lista').innerHTML = '<p class="adm-vazio">Nenhuma aluna neste filtro.</p>'; return; }
     const hoje = DT.hoje();
+    const badgeAtualizacao = (a) => {
+      const st = atualizacaoDe(a);
+      if (st === 'sem-data') return comAcesso(a) ? '<div class="adm-atualizacao"><span class="adm-tag st-pausada"><i></i>📸 sem data de atualização</span></div>' : '';
+      const dias = DT.diasEntre(hoje, String(a.proxima_atualizacao).slice(0, 10));
+      const quando = dias < 0 ? `vencida há ${-dias} ${-dias === 1 ? 'dia' : 'dias'}` : dias === 0 ? 'é hoje' : `em ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
+      const cls = st === 'vencida' ? 'st-vencida' : st === 'semana' ? 'st-vencendo' : 'st-ativa';
+      return `<div class="adm-atualizacao"><span class="adm-tag ${cls}"><i></i>📸 atualização ${quando} · ${DT.dataBR(a.proxima_atualizacao)}</span></div>`;
+    };
     $('lista').innerHTML = lista.map((a) => {
       const dias = DT.diasEntre(hoje, a.acesso_fim);
       const quando = a.status === 'vencida' ? `venceu há ${-dias} ${-dias === 1 ? 'dia' : 'dias'}` : a.status === 'pausada' ? '' : `faltam ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
       return `<div class="adm-aluna">
-        <div><h3>${esc(a.nome)}</h3><small>@${esc(a.usuario)}</small></div>
+        <div><h3>${esc(a.nome)}</h3><small>@${esc(a.usuario)}</small>${badgeAtualizacao(a)}</div>
         <div class="col"><span class="adm-tag st-${a.status}"><i></i>${ROTULO[a.status]}</span><small>até ${DT.dataBR(a.acesso_fim)}${quando ? ` · ${quando}` : ''}</small></div>
         <div class="col">${a.planilha_em ? `Planilha de ${DT.dataBR(a.planilha_em)}` : '<span class="sem-video">Sem planilha</span>'}
           <small>${a.ultimo_acesso ? `último acesso ${DT.dataBR(a.ultimo_acesso)}` : 'nunca entrou'}</small></div>
@@ -2355,7 +2398,24 @@ window.LK_CONFIG = {
           <button type="submit" class="adm-link rosa" id="fSalvar">${nova ? 'Criar acesso' : 'Salvar alterações'}</button>
         </div>
       </form>
-      ${nova ? '<p class="adm-dica">Depois de criar o acesso você já pode enviar a planilha dela aqui mesmo.</p>' : `
+      ${nova ? '<p class="adm-dica">Depois de criar o acesso você já pode enviar a planilha dela e marcar as datas de atualização aqui mesmo.</p>' : `
+      <section class="adm-sec">
+        <h3>Atualização (fotos e medidas)</h3>
+        <div class="adm-grid">
+          <div class="adm-campo"><label for="fUltimaAtualizacao">Última atualização</label>
+            <input class="adm-input" type="date" id="fUltimaAtualizacao" value="${esc(v.ultima_atualizacao || '')}"></div>
+          <div class="adm-campo"><label for="fProximaAtualizacao">Próxima: pedir fotos/medidas em</label>
+            <input class="adm-input" type="date" id="fProximaAtualizacao" value="${esc(v.proxima_atualizacao || '')}">
+            <div class="adm-dica" id="fAtualizacaoDica"></div></div>
+        </div>
+        <div class="adm-rodape-dlg">
+          <div class="adm-planos">
+            <button type="button" id="fAtualizouHoje">Atualizou hoje</button>
+            <button type="button" id="fProximaMes">Próxima daqui a 1 mês</button>
+          </div>
+          <button type="button" class="adm-link rosa" id="fSalvarAtualizacao">Salvar datas</button>
+        </div>
+      </section>
       <section class="adm-sec">
         <h3>Planilha de treino</h3>
         <label class="adm-drop" id="drop"><input type="file" id="arquivo" accept=".xlsx" hidden>
@@ -2437,6 +2497,7 @@ window.LK_CONFIG = {
         if (conf !== 'EXCLUIR') return;
         try { await D.excluirAluna(a.id); dlg.close(); toast('Aluna excluída.'); } catch (err) { tratarErro(err); }
       });
+      ligarAtualizacao(a);
       ligarUpload(a);
       carregarHistorico(a);
       carregarEvolucaoAdm(a);
@@ -2479,6 +2540,60 @@ window.LK_CONFIG = {
     try { playlists = (await D.listarPlaylists()).map(({ nome, emoji, url }) => ({ nome, emoji, url })); } catch (e) { /* sem playlists */ }
     localStorage.setItem('lk-previa', JSON.stringify({ nome: aluna.nome, acesso_fim: aluna.acesso_fim, dados, videos, playlists }));
     if (janela) janela.location = 'area-aluna.html?previa=1'; else window.open('area-aluna.html?previa=1', '_blank');
+  }
+
+  // ---------------- atualização (fotos/medidas) ----------------
+  function ligarAtualizacao(aluna) {
+    const fUltima = $('fUltimaAtualizacao'), fProxima = $('fProximaAtualizacao'), dica = $('fAtualizacaoDica');
+    if (!fUltima || !fProxima) return;
+    function atualizarDica() {
+      const st = DT.statusAtualizacao({ proxima_atualizacao: fProxima.value || null });
+      if (st === 'sem-data') { dica.textContent = 'Sem data marcada: ela não entra nos avisos de atualização.'; return; }
+      const dias = DT.diasEntre(DT.hoje(), fProxima.value);
+      dica.textContent = st === 'vencida'
+        ? `⚠️ Vencida há ${-dias} ${-dias === 1 ? 'dia' : 'dias'} — hora de cobrar as fotos/medidas.`
+        : dias === 0 ? '📸 É hoje: pedir fotos e medidas.'
+        : `Faltam ${dias} ${dias === 1 ? 'dia' : 'dias'} para pedir a atualização.`;
+    }
+    fUltima.addEventListener('change', () => {
+      // Ao marcar a última, sugere a próxima para 1 mês depois.
+      if (fUltima.value && (!fProxima.value || fProxima.value <= fUltima.value)) {
+        fProxima.value = DT.somarMeses(fUltima.value, 1);
+      }
+      atualizarDica();
+    });
+    fProxima.addEventListener('change', atualizarDica);
+    $('fAtualizouHoje').addEventListener('click', () => {
+      fUltima.value = DT.hoje();
+      fProxima.value = DT.somarMeses(DT.hoje(), 1);
+      atualizarDica();
+      toast('Marcado para hoje. Clique em Salvar datas.');
+    });
+    $('fProximaMes').addEventListener('click', () => {
+      fProxima.value = DT.somarMeses(DT.hoje(), 1);
+      atualizarDica();
+      toast(`Próxima atualização: ${DT.dataBR(fProxima.value)}. Clique em Salvar datas.`);
+    });
+    $('fSalvarAtualizacao').addEventListener('click', async (e) => {
+      if (fUltima.value && fProxima.value && fProxima.value < fUltima.value) {
+        toast('A próxima atualização está antes da última.'); return;
+      }
+      e.target.disabled = true;
+      try {
+        await D.salvarAtualizacao(aluna.id, fUltima.value || null, fProxima.value || null);
+        aluna.ultima_atualizacao = fUltima.value || null;
+        aluna.proxima_atualizacao = fProxima.value || null;
+        const naLista = alunas.find((x) => x.id === aluna.id);
+        if (naLista) { naLista.ultima_atualizacao = aluna.ultima_atualizacao; naLista.proxima_atualizacao = aluna.proxima_atualizacao; }
+        atualizarDica();
+        toast('Datas de atualização salvas!');
+      } catch (err) {
+        if (err && !err.sessao && /admin_salvar_atualizacao|function|schema cache/i.test(erroMsg(err))) {
+          toast('Falta rodar a migração supabase-migracao-atualizacoes.sql no Supabase.');
+        } else tratarErro(err);
+      } finally { e.target.disabled = false; }
+    });
+    atualizarDica();
   }
 
   function ligarUpload(aluna) {
